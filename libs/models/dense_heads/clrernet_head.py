@@ -37,6 +37,7 @@ class CLRerHead(BaseDenseHead):
         loss_bbox=None,
         loss_iou=None,
         loss_seg=None,
+        loss_distill=None,
         train_cfg=None,
         test_cfg=None,
     ):
@@ -57,6 +58,10 @@ class CLRerHead(BaseDenseHead):
         self.loss_bbox = MODELS.build(loss_bbox)
         self.loss_seg = MODELS.build(loss_seg) if loss_seg["loss_weight"] > 0 else None
         self.loss_iou = MODELS.build(loss_iou)
+        if loss_distill is not None:
+            self.loss_distill = MODELS.build(loss_distill)
+        else:
+            self.loss_distill = None
         self.train_cfg = train_cfg
         self.test_cfg = test_cfg
         if self.train_cfg:
@@ -356,7 +361,7 @@ class CLRerHead(BaseDenseHead):
 
         return loss_dict
 
-    def loss(self, x: Tuple[Tensor], batch_data_samples: SampleList) -> dict:
+    def loss(self, x: Tuple[Tensor], batch_data_samples: SampleList, teacher_preds=None) -> dict:
         """Forward function for training mode.
         Args:
             x (list[Tensor]): Features from backbone.
@@ -371,6 +376,16 @@ class CLRerHead(BaseDenseHead):
             out_dict["seg"] = self.forward_seg(x)
 
         losses = self.loss_by_feat(out_dict, batch_data_samples)
+
+        if self.loss_distill and teacher_preds is not None:
+            student_preds = predictions[-1]
+            teacher_preds = teacher_preds[-1]
+            loss_distill = self.loss_distill(student_preds['cls_logits'], teacher_preds['cls_logits'])
+            losses['loss_distill_cls'] = loss_distill
+
+            loss_distill = self.loss_distill(student_preds['xs'], teacher_preds['xs'])
+            losses['loss_distill_xs'] = loss_distill
+            
         return losses
 
     def forward_seg(self, x):

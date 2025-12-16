@@ -1,5 +1,8 @@
+import torch
 from mmdet.models.detectors.single_stage import SingleStageDetector
 from mmdet.registry import MODELS
+from mmdet.utils import ConfigType, OptConfigType, OptMultiConfig
+from mmengine.runner import load_checkpoint
 
 
 @MODELS.register_module()
@@ -13,11 +16,21 @@ class CLRerNet(SingleStageDetector):
         test_cfg=None,
         data_preprocessor=None,
         init_cfg=None,
+        distillation=None,
     ):
         """CLRerNet detector."""
         super(CLRerNet, self).__init__(
             backbone, neck, bbox_head, train_cfg, test_cfg, data_preprocessor, init_cfg
         )
+        if distillation is not None:
+            self.distillation = True
+            self.teacher_model = MODELS.build(distillation['teacher_model'])
+            load_checkpoint(self.teacher_model, distillation['teacher_ckpt'])
+            self.teacher_model.eval()
+            for param in self.teacher_model.parameters():
+                param.requires_grad = False
+        else:
+            self.distillation = False
 
     def forward_train(self, img, img_metas, **kwargs):
         """
@@ -34,7 +47,14 @@ class CLRerNet(SingleStageDetector):
         """
         super(SingleStageDetector, self).forward_train(img, img_metas)
         x = self.extract_feat(img)
-        losses = self.bbox_head.forward_train(x, img_metas)
+        
+        teacher_preds = None
+        if self.distillation:
+            with torch.no_grad():
+                teacher_x = self.teacher_model.extract_feat(img)
+                teacher_preds = self.teacher_model.bbox_head(teacher_x)
+
+        losses = self.bbox_head.forward_train(x, img_metas, teacher_preds=teacher_preds)
         return losses
 
     def predict(self, img, data_samples, **kwargs):
@@ -54,3 +74,4 @@ class CLRerNet(SingleStageDetector):
         x = self.extract_feat(img)
         outputs = self.bbox_head.predict(x, data_samples)
         return outputs
+
